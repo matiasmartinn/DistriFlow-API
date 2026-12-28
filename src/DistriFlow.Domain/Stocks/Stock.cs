@@ -1,7 +1,5 @@
 using DistriFlow.Domain.Common.Errors;
 using DistriFlow.Domain.Common.ValueObjects;
-using DistriFlow.Domain.Distributors;
-using DistriFlow.Domain.Products;
 using DistriFlow.Domain.Distributors.ValueObjects;
 using DistriFlow.Domain.Products.ValueObjects;
 using DistriFlow.Domain.Stocks.ValueObjects;
@@ -49,49 +47,5 @@ public sealed class Stock
             productId,
             Quantity.Zero(saleUnit),
             1);
-    }
-
-    public void Increase(Quantity quantity)
-    {
-        EnsurePositive(quantity, "La cantidad a ingresar debe ser mayor a cero.");
-        EnsureSameUnit(quantity);
-
-        Available = Quantity.Create(
-            Available.Amount + quantity.Amount,
-            Available.Unit);
-        RowVersion++;
-    }
-
-    public void Decrease(Quantity quantity)
-    {
-        EnsurePositive(quantity, "La cantidad a descontar debe ser mayor a cero.");
-        EnsureSameUnit(quantity);
-
-        if (quantity.Amount > Available.Amount)
-            throw new DomainException("El stock disponible es insuficiente.");
-
-        Available = Quantity.Create(
-            Available.Amount - quantity.Amount,
-            Available.Unit);
-        RowVersion++;
-    }
-
-    public void Adjust(Quantity quantity)
-    {
-        EnsureSameUnit(quantity);
-        Available = quantity;
-        RowVersion++;
-    }
-
-    private void EnsureSameUnit(Quantity quantity)
-    {
-        if (!Available.HasSameUnitAs(quantity))
-            throw new DomainException("La unidad de la cantidad no coincide con la unidad del stock.");
-    }
-
-    private static void EnsurePositive(Quantity quantity, string message)
-    {
-        if (quantity.Amount == 0)
-            throw new DomainException(message);
     }
 }

@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<IOrderQueryService, OrderQueryService>();
         services.AddScoped<IPriceListService, PriceListService>();
         services.AddScoped<IProductService, ProductService>();
+        services.AddScoped<StockOperations>();
         services.AddScoped<IStockService, StockService>();
         services.AddScoped<IUserService, UserService>();
 
