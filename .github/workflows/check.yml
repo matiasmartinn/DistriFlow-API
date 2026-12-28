@@ -1,5 +1,10 @@
 name: API checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
 jobs:
@@ -26,6 +31,15 @@ jobs:
       Cors__AllowedOrigins__0: http://localhost:5173
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
+      - name: Require a release from this repository's develop branch
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$SOURCE_REPOSITORY" != "$GITHUB_REPOSITORY" || "$GITHUB_HEAD_REF" != develop ]]; then
+            echo "::error::Open feature and fix PRs against develop. Only develop can release to main."
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
