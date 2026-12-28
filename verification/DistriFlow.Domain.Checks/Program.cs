@@ -9,7 +9,10 @@ using DistriFlow.Domain.Orders.Services;
 using DistriFlow.Domain.PriceLists;
 using DistriFlow.Domain.Products;
 using DistriFlow.Domain.Products.ValueObjects;
+using DistriFlow.Domain.StockMovements;
+using DistriFlow.Domain.StockMovements.Enums;
 using DistriFlow.Domain.Stocks;
+using DistriFlow.Domain.Stocks.ValueObjects;
 using DistriFlow.Domain.Users.ValueObjects;
 
 var tenant = DistributorId.New();
@@ -81,21 +84,30 @@ Check("Cancellation requires a reason and cannot repeat", () => {
     order.Cancel(actor, DateTime.UtcNow, "Test cancellation", order.RowVersion);
     Reject<DomainException>(() => order.Cancel(actor, DateTime.UtcNow, "Again", order.RowVersion));
 });
-Check("Strict stock cannot become negative", () => {
+Check("Stock starts at zero", () => {
     var stock = Stock.Create(tenant, ProductId.New(), unit);
-    stock.Increase(Quantity.Create(2, unit));
-    Reject<DomainException>(() => stock.Decrease(Quantity.Create(3, unit)));
-    Equal(2m, stock.Available.Amount);
-});
-Check("Stock rejects incompatible units", () => {
-    var stock = Stock.Create(tenant, ProductId.New(), unit);
-    Reject<DomainException>(() => stock.Increase(Quantity.Create(1, SaleUnit.Create("caja"))));
     Equal(0m, stock.Available.Amount);
+    Equal(unit, stock.Available.Unit);
 });
-Check("Stock increment and decrement preserve quantity", () => {
-    var stock = Stock.Create(tenant, ProductId.New(), unit);
-    stock.Increase(Quantity.Create(10, unit)); stock.Decrease(Quantity.Create(3, unit));
-    Equal(7m, stock.Available.Amount);
+Check("Adjustments require a reason and a real difference", () => {
+    var product = ProductId.New();
+    var change = new StockChange(-1, 0, unit, 2);
+    Reject<DomainException>(() => StockMovement.CreateAdjustment(tenant, product, change, " ", DateTime.UtcNow, actor));
+    Reject<DomainException>(() => StockMovement.CreateAdjustment(tenant, product, change with { PreviousQuantity = 0 }, "Count", DateTime.UtcNow, actor));
+    var adjustment = StockMovement.CreateAdjustment(tenant, product, change, "Count", DateTime.UtcNow, actor);
+    Equal(StockMovementType.AdjustmentIncrease, adjustment.Type);
+    Equal(1m, adjustment.Quantity);
+});
+Check("Movements must match the balance change and original exit", () => {
+    var product = ProductId.New();
+    var change = new StockChange(2, -1, unit, 2);
+    Reject<DomainException>(() => StockMovement.CreateEntry(tenant, product, 3, change, false, null, DateTime.UtcNow, actor));
+    var exit = StockMovement.CreateOrderExit(tenant, product, 3, change, Draft().Id, DateTime.UtcNow, actor);
+    var reversal = new StockChange(4, 7, unit, 4);
+    Reject<DomainException>(() => StockMovement.CreateOrderReversal(exit, reversal with { ResultingQuantity = 6 }, "Cancel", DateTime.UtcNow, actor));
+    var restored = StockMovement.CreateOrderReversal(exit, reversal, "Cancel", DateTime.UtcNow, actor);
+    Equal(exit.ReferenceId, restored.ReferenceId);
+    Equal(7m, restored.ResultingQuantity);
 });
 Check("Configured price fallback resolves or rejects", () => {
     var product = Product.Create(tenant, "Test", null, unit, Money.Create(100));

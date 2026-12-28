@@ -1,12 +1,11 @@
 using DistriFlow.Domain.Common.Errors;
 using DistriFlow.Domain.Common.ValueObjects;
-using DistriFlow.Domain.Distributors;
-using DistriFlow.Domain.Products;
-using DistriFlow.Domain.Users;
 using DistriFlow.Domain.Distributors.ValueObjects;
+using DistriFlow.Domain.Orders.ValueObjects;
 using DistriFlow.Domain.Products.ValueObjects;
 using DistriFlow.Domain.StockMovements.Enums;
 using DistriFlow.Domain.StockMovements.ValueObjects;
+using DistriFlow.Domain.Stocks.ValueObjects;
 using DistriFlow.Domain.Users.ValueObjects;
 
 namespace DistriFlow.Domain.StockMovements;
@@ -59,14 +58,76 @@ public sealed class StockMovement
         CreatedByUserId = createdByUserId;
     }
 
-    public static StockMovement Create(
+    public static StockMovement CreateEntry(
+        DistributorId distributorId,
+        ProductId productId,
+        decimal quantity,
+        StockChange change,
+        bool isInitialLoad,
+        string? reason,
+        DateTime createdAtUtc,
+        UserId createdByUserId)
+    {
+        var reference = isInitialLoad
+            ? StockMovementReferenceType.InitialLoad
+            : StockMovementReferenceType.ManualEntry;
+
+        return Create(distributorId, productId, StockMovementType.Entry,
+            quantity, change, reference, null, reason, createdAtUtc, createdByUserId);
+    }
+
+    public static StockMovement CreateAdjustment(
+        DistributorId distributorId,
+        ProductId productId,
+        StockChange change,
+        string reason,
+        DateTime createdAtUtc,
+        UserId createdByUserId)
+    {
+        var difference = change.ResultingQuantity - change.PreviousQuantity;
+        var type = difference > 0
+            ? StockMovementType.AdjustmentIncrease
+            : StockMovementType.AdjustmentDecrease;
+
+        return Create(distributorId, productId, type, Math.Abs(difference), change,
+            StockMovementReferenceType.ManualAdjustment, null, reason, createdAtUtc, createdByUserId);
+    }
+
+    public static StockMovement CreateOrderExit(
+        DistributorId distributorId,
+        ProductId productId,
+        decimal quantity,
+        StockChange change,
+        OrderId orderId,
+        DateTime confirmedAtUtc,
+        UserId confirmedByUserId)
+    {
+        return Create(distributorId, productId, StockMovementType.Exit,
+            quantity, change, StockMovementReferenceType.Order, orderId.Value,
+            null, confirmedAtUtc, confirmedByUserId);
+    }
+
+    public static StockMovement CreateOrderReversal(
+        StockMovement exit,
+        StockChange change,
+        string reason,
+        DateTime cancelledAtUtc,
+        UserId cancelledByUserId)
+    {
+        if (exit.Type != StockMovementType.Exit || exit.SaleUnit != change.SaleUnit)
+            throw new DomainException("La reversa debe coincidir con la salida del pedido.");
+
+        return Create(exit.DistributorId, exit.ProductId, StockMovementType.OrderCancellationReversal,
+            exit.Quantity, change, StockMovementReferenceType.OrderCancellation, exit.ReferenceId,
+            reason, cancelledAtUtc, cancelledByUserId);
+    }
+
+    private static StockMovement Create(
         DistributorId distributorId,
         ProductId productId,
         StockMovementType type,
         decimal quantity,
-        decimal previousQuantity,
-        decimal resultingQuantity,
-        SaleUnit saleUnit,
+        StockChange change,
         StockMovementReferenceType referenceType,
         Guid? referenceId,
         string? reason,
@@ -79,12 +140,6 @@ public sealed class StockMovement
         if (productId.Value == Guid.Empty)
             throw new DomainException("El producto del movimiento es requerido.");
 
-        if (!Enum.IsDefined(type))
-            throw new DomainException("El tipo de movimiento es invalido.");
-
-        if (!Enum.IsDefined(referenceType))
-            throw new DomainException("El tipo de referencia del movimiento es invalido.");
-
         if (quantity <= 0)
             throw new DomainException("La cantidad del movimiento debe ser mayor a cero.");
 
@@ -94,9 +149,12 @@ public sealed class StockMovement
         if (createdByUserId.Value == Guid.Empty)
             throw new DomainException("El usuario responsable del movimiento es requerido.");
 
-        EnsureReference(type, referenceType, referenceId);
+        if (type is StockMovementType.Exit or StockMovementType.OrderCancellationReversal
+            && (!referenceId.HasValue || referenceId == Guid.Empty))
+            throw new DomainException("La referencia del movimiento es requerida.");
+
         EnsureReason(type, reason);
-        EnsureQuantities(type, quantity, previousQuantity, resultingQuantity);
+        EnsureQuantities(type, quantity, change.PreviousQuantity, change.ResultingQuantity);
 
         var normalizedReason = string.IsNullOrWhiteSpace(reason)
             ? null
@@ -111,55 +169,14 @@ public sealed class StockMovement
             productId,
             type,
             quantity,
-            previousQuantity,
-            resultingQuantity,
-            saleUnit,
+            change.PreviousQuantity,
+            change.ResultingQuantity,
+            change.SaleUnit,
             referenceType,
             referenceId,
             normalizedReason,
             createdAtUtc,
             createdByUserId);
-    }
-
-    private static void EnsureReference(
-        StockMovementType type,
-        StockMovementReferenceType referenceType,
-        Guid? referenceId)
-    {
-        var requiresReference = type is StockMovementType.Exit
-            or StockMovementType.OrderCancellationReversal;
-
-        if (requiresReference && (!referenceId.HasValue || referenceId == Guid.Empty))
-            throw new DomainException("La referencia del movimiento es requerida.");
-
-        if (type == StockMovementType.Exit
-            && referenceType != StockMovementReferenceType.Order)
-        {
-            throw new DomainException("La salida debe referenciar un pedido.");
-        }
-
-        if (type == StockMovementType.OrderCancellationReversal
-            && referenceType != StockMovementReferenceType.OrderCancellation)
-        {
-            throw new DomainException("La reversa debe referenciar una cancelacion de pedido.");
-        }
-
-        if (type == StockMovementType.Entry
-            && referenceType is not StockMovementReferenceType.ManualEntry
-                and not StockMovementReferenceType.InitialLoad)
-        {
-            throw new DomainException("La entrada debe referenciar una carga manual o inicial.");
-        }
-
-        if (type is StockMovementType.AdjustmentIncrease
-                or StockMovementType.AdjustmentDecrease
-            && referenceType != StockMovementReferenceType.ManualAdjustment)
-        {
-            throw new DomainException("El ajuste debe referenciar una operacion manual.");
-        }
-
-        if (!requiresReference && referenceId.HasValue)
-            throw new DomainException("La referencia indicada no corresponde al tipo de movimiento.");
     }
 
     private static void EnsureReason(StockMovementType type, string? reason)

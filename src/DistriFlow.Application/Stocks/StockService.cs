@@ -8,12 +8,10 @@ using DistriFlow.Application.Stocks.DTOs.Responses;
 using DistriFlow.Application.Stocks.Mappers;
 using DistriFlow.Domain.Common;
 using DistriFlow.Domain.Common.Errors;
-using DistriFlow.Domain.Common.ValueObjects;
 using DistriFlow.Domain.Products;
 using DistriFlow.Domain.Idempotency;
 using DistriFlow.Domain.StockMovements;
 using DistriFlow.Domain.Stocks;
-using DistriFlow.Domain.Users;
 using DistriFlow.Domain.Idempotency.Enums;
 using DistriFlow.Domain.Idempotency.ValueObjects;
 using DistriFlow.Domain.Products.Enums;
@@ -25,6 +23,7 @@ namespace DistriFlow.Application.Stocks;
 
 public sealed class StockService : IStockService
 {
+    private readonly StockOperations _stockOperations;
     private readonly IStockRepository _stockRepository;
     private readonly IStockMovementRepository _stockMovementRepository;
     private readonly IProductRepository _productRepository;
@@ -34,6 +33,7 @@ public sealed class StockService : IStockService
     private readonly ICurrentUserContext _currentUserContext;
 
     public StockService(
+        StockOperations stockOperations,
         IStockRepository stockRepository,
         IStockMovementRepository stockMovementRepository,
         IProductRepository productRepository,
@@ -42,6 +42,7 @@ public sealed class StockService : IStockService
         IUnitOfWork unitOfWork,
         ICurrentUserContext currentUserContext)
     {
+        _stockOperations = stockOperations;
         _stockRepository = stockRepository;
         _stockMovementRepository = stockMovementRepository;
         _productRepository = productRepository;
@@ -107,46 +108,16 @@ public sealed class StockService : IStockService
             if (!idempotency.Data!.Acquired)
                 return await ReplayStockAsync(product, cancellationToken);
 
-            var quantity = Quantity.Create(request.Amount, product.SaleUnit);
-            var change = await _stockRepository.TryIncreaseAsync(
-                _currentUserContext.DistributorId,
-                product.Id,
-                quantity,
-                cancellationToken);
+            var change = await _stockOperations.IncreaseAsync(product, request, cancellationToken);
+            if (change.IsFailure)
+                return change.Error;
 
-            if (change is null)
-                return StockErrors.ChangeConflict();
-
-            if (request.IsInitialLoad && change.PreviousQuantity != 0)
-            {
-                return Error.Domain(
-                    "stock.initial_load_not_allowed",
-                    "La carga inicial solo puede registrarse cuando la existencia es cero.");
-            }
-
-            var movement = StockMovement.Create(
-                _currentUserContext.DistributorId,
-                product.Id,
-                StockMovementType.Entry,
-                quantity.Amount,
-                change.PreviousQuantity,
-                change.ResultingQuantity,
-                change.SaleUnit,
-                request.IsInitialLoad
-                    ? StockMovementReferenceType.InitialLoad
-                    : StockMovementReferenceType.ManualEntry,
-                null,
-                request.Reason,
-                DateTime.UtcNow,
-                _currentUserContext.UserId);
-
-            await _stockMovementRepository.AddAsync(movement, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
             await _notifier.StockChangedAsync(_currentUserContext.DistributorId.Value,
                 new StockChangedNotification(new[] { product.Id.Value }));
-            return change.ToDto(product.Id);
+            return change.Data!.ToDto(product.Id);
         }
         catch (ConcurrencyException)
         {
@@ -186,59 +157,16 @@ public sealed class StockService : IStockService
             if (!idempotency.Data!.Acquired)
                 return await ReplayStockAsync(product, cancellationToken);
 
-            var stock = await _stockRepository.GetByProductIdAsync(
-                _currentUserContext.DistributorId,
-                product.Id,
-                cancellationToken);
+            var change = await _stockOperations.AdjustAsync(product, request, cancellationToken);
+            if (change.IsFailure)
+                return change.Error;
 
-            if (stock is null)
-                return StockErrors.NotFound();
-
-            var resultingQuantity = Quantity.Create(
-                request.Amount,
-                stock.Available.Unit);
-
-            if (resultingQuantity.Amount == stock.Available.Amount)
-            {
-                return Error.Domain(
-                    "stock.no_change",
-                    "El ajuste debe modificar la existencia actual.");
-            }
-
-            var change = await _stockRepository.TryAdjustAsync(
-                _currentUserContext.DistributorId,
-                product.Id,
-                stock.Available,
-                resultingQuantity,
-                request.RowVersion,
-                cancellationToken);
-
-            if (change is null)
-                return StockErrors.ChangeConflict();
-
-            var movement = StockMovement.Create(
-                _currentUserContext.DistributorId,
-                product.Id,
-                change.ResultingQuantity > change.PreviousQuantity
-                    ? StockMovementType.AdjustmentIncrease
-                    : StockMovementType.AdjustmentDecrease,
-                Math.Abs(change.ResultingQuantity - change.PreviousQuantity),
-                change.PreviousQuantity,
-                change.ResultingQuantity,
-                change.SaleUnit,
-                StockMovementReferenceType.ManualAdjustment,
-                null,
-                request.Reason,
-                DateTime.UtcNow,
-                _currentUserContext.UserId);
-
-            await _stockMovementRepository.AddAsync(movement, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
             await _notifier.StockChangedAsync(_currentUserContext.DistributorId.Value,
                 new StockChangedNotification(new[] { product.Id.Value }));
-            return change.ToDto(product.Id);
+            return change.Data!.ToDto(product.Id);
         }
         catch (ConcurrencyException)
         {
