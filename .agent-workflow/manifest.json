@@ -1,0 +1,18 @@
+{
+  "version": "1.0.0",
+  "modules": [
+    "github",
+    "reviewers"
+  ],
+  "files": {
+    ".agent-workflow/workflow.md": "7e748d3f780538b89bf8a7dba68e702daef7829d9d24546aded7929b81169248",
+    ".agent-workflow/commits.md": "a5f3397a0ad065b4b1382a1885e1a4848262f64ce1bff971d74c972da2bdbe2f",
+    ".github/pull_request_template.md": "0742d7c91915a67f7dfbf499dbfd5f9f77c923d39397f791bf1e890166092002",
+    ".github/ISSUE_TEMPLATE/bug.md": "fa2a91577bcb977e408ff0857fc04797d758d5d3de221795c24dd35f0cb0f5fd",
+    ".github/ISSUE_TEMPLATE/mejora.md": "d78ac2e37c20f6210b4013257ff04d4ef8ec7757254442a5ee378b68c4476f9f",
+    ".github/ISSUE_TEMPLATE/epica.md": "1f3332ab34e281a1a1264c8ca194c6c1146a885a18ab401e08462c5433f3964b",
+    ".codex/agents/reviewer_standard.toml": "94eb195b48d81260104044d6a43c5933ab10db4af61357e9785611c42b9ac351",
+    ".codex/agents/reviewer_risk.toml": "4620d22062f69f604b4af69f4b83a4ec8c995c73232f808e2ffbd8b8f9f7d065",
+    ".codex/agents/reviewer_complex.toml": "c06daf4fd9a0d03f9724a0eb55668a172858920afe848655e0a303a5f63b64dc"
+  }
+}

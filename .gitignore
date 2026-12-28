@@ -19,6 +19,13 @@ artifacts/
 # Internal context and agent documentation
 AGENTS.md
 AGENTS*.md
+.claude/settings.local.json
+.codex/*
+!.codex/agents/
+.codex/agents/*
+!.codex/agents/reviewer_standard.toml
+!.codex/agents/reviewer_risk.toml
+!.codex/agents/reviewer_complex.toml
 docs/
 prompts/
 audits/
@@ -36,6 +43,11 @@ coverage.*
 # Version maintained architecture/product guides, not local run reports.
 !docs/
 docs/*
+!docs/agents/
+docs/agents/*
+!docs/agents/domain.md
+!docs/agents/issue-tracker.md
+!docs/agents/triage-labels.md
 !docs/architecture/
 docs/architecture/*
 !docs/architecture/technical-foundations.md

@@ -2,6 +2,16 @@
 
 DistriFlow API is the backend for a multi-tenant order-taking system for small distributors and their sales representatives.
 
+## Contributing
+
+Use [GitHub Issues](docs/agents/issue-tracker.md) to plan work. Branch from `develop` and open feature and fix PRs against it. Release through a PR from `develop` to `main`. See the [project decisions](.agent-workflow/project.md) for checks, review and merge policy.
+
+This repository keeps `AGENTS.md` local. In a fresh clone, add these links to that file before validating the shared workflow. Preserve any existing local guidance.
+
+```md
+Read [project decisions](.agent-workflow/project.md) and the [shared workflow](.agent-workflow/workflow.md) before starting.
+```
+
 ## Objective
 
 Provide the core API needed for a distributor to register, authenticate, manage its catalog and users, control stock, and operate orders while preserving tenant isolation and inventory integrity.
