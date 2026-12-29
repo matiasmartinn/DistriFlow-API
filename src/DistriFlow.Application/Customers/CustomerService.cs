@@ -3,16 +3,12 @@ using DistriFlow.Application.Common.Security;
 using DistriFlow.Application.Customers.DTOs.Requests;
 using DistriFlow.Application.Customers.DTOs.Responses;
 using DistriFlow.Application.Customers.Mappers;
-using DistriFlow.Application.DistributorConfigurations;
 using DistriFlow.Application.PriceLists;
 using DistriFlow.Application.Products;
 using DistriFlow.Domain.Common;
 using DistriFlow.Domain.Common.Errors;
 using DistriFlow.Domain.Common.ValueObjects;
 using DistriFlow.Domain.Customers;
-using DistriFlow.Domain.DistributorConfigurations;
-using DistriFlow.Domain.Orders;
-using DistriFlow.Domain.Orders.Services;
 using DistriFlow.Domain.PriceLists;
 using DistriFlow.Domain.Products;
 using DistriFlow.Domain.Users;
@@ -31,7 +27,7 @@ public sealed class CustomerService : ICustomerService
     private readonly ICustomerRepository _customerRepository;
     private readonly IPriceListRepository _priceListRepository;
     private readonly IProductRepository _productRepository;
-    private readonly IDistributorConfigurationRepository _configurationRepository;
+    private readonly EffectivePriceResolver _priceResolver;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUserContext _currentUserContext;
 
@@ -39,14 +35,14 @@ public sealed class CustomerService : ICustomerService
         ICustomerRepository customerRepository,
         IPriceListRepository priceListRepository,
         IProductRepository productRepository,
-        IDistributorConfigurationRepository configurationRepository,
+        EffectivePriceResolver priceResolver,
         IUnitOfWork unitOfWork,
         ICurrentUserContext currentUserContext)
     {
         _customerRepository = customerRepository;
         _priceListRepository = priceListRepository;
         _productRepository = productRepository;
-        _configurationRepository = configurationRepository;
+        _priceResolver = priceResolver;
         _unitOfWork = unitOfWork;
         _currentUserContext = currentUserContext;
     }
@@ -236,26 +232,11 @@ public sealed class CustomerService : ICustomerService
             if (product is null || product.Status != ProductStatus.Active)
                 return ProductErrors.NotFound();
 
-            PriceList? priceList = null;
-            if (customer.PriceListId.HasValue)
-                priceList = await _priceListRepository.GetEffectiveBySeriesIdAsync(
-                    _currentUserContext.DistributorId,
-                    customer.PriceListId.Value,
-                    DateTime.UtcNow,
-                    cancellationToken);
+            var result = await _priceResolver.ResolveAsync(customer, product, cancellationToken);
+            if (result.IsFailure)
+                return result.Error;
 
-            var configuration = await _configurationRepository.GetByDistributorIdAsync(
-                _currentUserContext.DistributorId,
-                cancellationToken);
-
-            if (configuration is null)
-                return ConfigurationErrors.NotFound();
-
-            var pricing = OrderLinePricing.Resolve(
-                priceList,
-                configuration.PriceFallbackPolicy,
-                product);
-
+            var pricing = result.Data!;
             return pricing.Status == OrderLinePriceStatus.Unavailable
                 ? CustomerErrors.PriceNotAvailable()
                 : new EffectivePriceDto(

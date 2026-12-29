@@ -4,7 +4,7 @@
 > reabren sin acordarlo. Las **abiertas** NO deben resolverse unilateralmente por un agente:
 > si una historia las toca, frenar y consultar.
 >
-> Fuentes: `docs/architecture/technical-decisions.md` (tomadas) y `docs/domain/` (pendientes).
+> El [MVP](mvp.md) resume el alcance. Las decisiones de cada entrega se registran en su [issue](https://github.com/matiasmartinn/DistriFlow-API/issues).
 
 ## Decisiones ya tomadas (vigentes en v1)
 
@@ -25,6 +25,7 @@
 | D-13 | Unidad de venta | Cada producto declara **una única `SaleUnit`**. Las cantidades usan decimal y no hay conversión unidad↔caja/bulto en v1. |
 | D-14 | Dirección | `Address` guarda `Street`, `CityId` y `ZipCode` opcional. La provincia se obtiene desde la ciudad. |
 | D-15 | Registro interno de stock | Se persiste saldo actual y ledger para entradas, ajustes, confirmación y reversión de cancelaciones. La consulta de historial en frontend está fuera del alcance vigente del workspace. El endpoint existente se conserva por compatibilidad; no habilita una pantalla MVP. |
+| D-16 | Acceso a pedidos | El propietario se identifica por `SalesRepId`. En la misma distribuidora, el administrador puede operar pedidos ajenos y el preventista solo los propios. En cada reintento se comprueban los permisos actuales. |
 
 > Estas decisiones acotan el alcance. No implementar nada que las contradiga sin pedido explícito.
 

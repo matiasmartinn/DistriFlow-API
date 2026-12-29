@@ -7,6 +7,7 @@ using DistriFlow.Application.Distributors;
 using DistriFlow.Application.Orders.DTOs.Requests;
 using DistriFlow.Application.Orders.DTOs.Responses;
 using DistriFlow.Application.Orders.Mappers;
+using DistriFlow.Application.PriceLists;
 using DistriFlow.Application.Products;
 using DistriFlow.Domain.Common;
 using DistriFlow.Domain.Common.Errors;
@@ -15,8 +16,6 @@ using DistriFlow.Domain.Customers;
 using DistriFlow.Domain.DistributorConfigurations;
 using DistriFlow.Domain.Distributors;
 using DistriFlow.Domain.Orders;
-using DistriFlow.Domain.Orders.Services;
-using DistriFlow.Domain.PriceLists;
 using DistriFlow.Domain.Products;
 using DistriFlow.Domain.Customers.Enums;
 using DistriFlow.Domain.Customers.ValueObjects;
@@ -24,7 +23,6 @@ using DistriFlow.Domain.Distributors.Enums;
 using DistriFlow.Domain.Idempotency.Enums;
 using DistriFlow.Domain.Orders.Enums;
 using DistriFlow.Domain.Orders.ValueObjects;
-using DistriFlow.Domain.PriceLists.ValueObjects;
 using DistriFlow.Domain.Products.Enums;
 using DistriFlow.Domain.Products.ValueObjects;
 using DistriFlow.Domain.Users.ValueObjects;
@@ -36,7 +34,7 @@ public sealed class OrderDraftService : IOrderDraftService
     private readonly IOrderRepository _orderRepository;
     private readonly ICustomerRepository _customerRepository;
     private readonly IProductRepository _productRepository;
-    private readonly IPriceListRepository _priceListRepository;
+    private readonly EffectivePriceResolver _priceResolver;
     private readonly IDistributorRepository _distributorRepository;
     private readonly IDistributorConfigurationRepository _configurationRepository;
     private readonly IOperationalNotifier _notifier;
@@ -48,7 +46,7 @@ public sealed class OrderDraftService : IOrderDraftService
         IOrderRepository orderRepository,
         ICustomerRepository customerRepository,
         IProductRepository productRepository,
-        IPriceListRepository priceListRepository,
+        EffectivePriceResolver priceResolver,
         IDistributorRepository distributorRepository,
         IDistributorConfigurationRepository configurationRepository,
         IOperationalNotifier notifier,
@@ -59,7 +57,7 @@ public sealed class OrderDraftService : IOrderDraftService
         _orderRepository = orderRepository;
         _customerRepository = customerRepository;
         _productRepository = productRepository;
-        _priceListRepository = priceListRepository;
+        _priceResolver = priceResolver;
         _distributorRepository = distributorRepository;
         _configurationRepository = configurationRepository;
         _notifier = notifier;
@@ -184,7 +182,7 @@ public sealed class OrderDraftService : IOrderDraftService
                 orderResult.Data!.CustomerId,
                 cancellationToken);
 
-            var price = await ResolvePriceAsync(
+            var price = await _priceResolver.ResolveAsync(
                 customer!,
                 product,
                 cancellationToken);
@@ -192,11 +190,14 @@ public sealed class OrderDraftService : IOrderDraftService
             if (price.IsFailure)
                 return price.Error;
 
+            if (price.Data!.Status == OrderLinePriceStatus.Unavailable)
+                return OrderErrors.PriceNotAvailable(product.Name);
+
             orderResult.Data.AddLine(
                 product.Id,
                 product.Name,
                 Quantity.Create(request.Amount, product.SaleUnit),
-                price.Data!.SourceUnitPrice,
+                price.Data.SourceUnitPrice,
                 price.Data.AppliedUnitPrice,
                 price.Data.PriceOrigin,
                 price.Data.PriceListId,
@@ -301,7 +302,7 @@ public sealed class OrderDraftService : IOrderDraftService
             OrderId.From(orderId),
             cancellationToken);
 
-        if (order is null || !CanOperateOrder(order))
+        if (order is null || !OrderAccess.CanAccess(_currentUserContext, order))
             return OrderErrors.OrderNotFound();
 
         var availabilityError = await GetOrderingAvailabilityErrorAsync(
@@ -309,12 +310,6 @@ public sealed class OrderDraftService : IOrderDraftService
             cancellationToken);
 
         return availabilityError is null ? order : availabilityError;
-    }
-
-    private bool CanOperateOrder(Order order)
-    {
-        return _currentUserContext.Role == Role.Administrator
-            || order.SalesRepId == _currentUserContext.UserId;
     }
 
     private bool CanOperateOrders()
@@ -348,38 +343,6 @@ public sealed class OrderDraftService : IOrderDraftService
         return customer.Status == CustomerStatus.Active
             ? null
             : OrderErrors.CustomerInactive();
-    }
-
-    private async Task<Result<OrderLinePrice>> ResolvePriceAsync(
-        Customer customer,
-        Product product,
-        CancellationToken cancellationToken)
-    {
-        PriceList? priceList = null;
-        if (customer.PriceListId.HasValue)
-        {
-            priceList = await _priceListRepository.GetEffectiveBySeriesIdAsync(
-                _currentUserContext.DistributorId,
-                customer.PriceListId.Value,
-                DateTime.UtcNow,
-                cancellationToken);
-        }
-
-        var configuration = await _configurationRepository.GetByDistributorIdAsync(
-            _currentUserContext.DistributorId,
-            cancellationToken);
-
-        if (configuration is null)
-            return ConfigurationErrors.NotFound();
-
-        var pricing = OrderLinePricing.Resolve(
-            priceList,
-            configuration.PriceFallbackPolicy,
-            product);
-
-        return pricing.Status == OrderLinePriceStatus.Unavailable
-            ? OrderErrors.PriceNotAvailable(product.Name)
-            : pricing;
     }
 
     private static bool TryParseOrigin(string value, out OrderOrigin origin)

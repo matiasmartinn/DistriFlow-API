@@ -20,7 +20,6 @@ using DistriFlow.Domain.Idempotency.Enums;
 using DistriFlow.Domain.Orders.Enums;
 using DistriFlow.Domain.Orders.ValueObjects;
 using DistriFlow.Domain.Products.Enums;
-using DistriFlow.Domain.Users.ValueObjects;
 
 namespace DistriFlow.Application.Orders.Commands;
 
@@ -181,7 +180,7 @@ public sealed class OrderLifecycleService : IOrderLifecycleService
                 OrderId.From(orderId),
                 cancellationToken);
 
-            if (order is null || !CanOperateOrder(order))
+            if (order is null || !OrderAccess.CanAccess(_currentUserContext, order))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return OrderErrors.OrderNotFound();
@@ -235,7 +234,7 @@ public sealed class OrderLifecycleService : IOrderLifecycleService
             OrderId.From(orderId),
             cancellationToken);
 
-        if (order is null || !CanOperateOrder(order))
+        if (order is null || !OrderAccess.CanAccess(_currentUserContext, order))
             return OrderErrors.OrderNotFound();
 
         var availabilityError = await GetOrderingAvailabilityErrorAsync(
@@ -269,12 +268,6 @@ public sealed class OrderLifecycleService : IOrderLifecycleService
         return unavailableLine is null
             ? null
             : OrderErrors.ProductUnavailable(unavailableLine.ProductDescription);
-    }
-
-    private bool CanOperateOrder(Order order)
-    {
-        return _currentUserContext.Role == Role.Administrator
-            || order.SalesRepId == _currentUserContext.UserId;
     }
 
     private async Task<Error?> GetOrderingAvailabilityErrorAsync(
