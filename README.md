@@ -2,9 +2,15 @@
 
 DistriFlow API is the backend for a multi-tenant order-taking system for small distributors and their sales representatives.
 
+## Where to start
+
+- [Open issues](https://github.com/matiasmartinn/DistriFlow-API/issues) track work. Open the parent issue for the goal and its sub-issues for criteria and decisions. Search [closed issues](https://github.com/matiasmartinn/DistriFlow-API/issues?q=is%3Aissue+is%3Aclosed) for past decisions.
+- [Pull requests](https://github.com/matiasmartinn/DistriFlow-API/pulls?q=is%3Apr) record implementation and checks. Issues stay open after integration into `develop` until release to `main`.
+- Read the [MVP](docs/product/mvp.md), [business decisions](docs/product/open-decisions.md), [glossary](GLOSSARY.md) and [architecture](docs/architecture/technical-decisions.md) for lasting rules.
+
 ## Contributing
 
-Use [GitHub Issues](docs/agents/issue-tracker.md) to plan work. Branch from `develop` and open feature and fix PRs against it. Release through a PR from `develop` to `main`. See the [project decisions](.agent-workflow/project.md) for checks, review and merge policy.
+Follow the [issue workflow](docs/agents/issue-tracker.md). Branch from `develop` and open feature and fix PRs against it. Release through a PR from `develop` to `main`. See the [project decisions](.agent-workflow/project.md) for checks, review and merge policy.
 
 This repository keeps `AGENTS.md` local. In a fresh clone, add these links to that file before validating the shared workflow. Preserve any existing local guidance.
 
@@ -106,11 +112,11 @@ dotnet ef database update --project src/DistriFlow.Infrastructure --startup-proj
 ```bash
 dotnet run --project verification/DistriFlow.Domain.Checks
 node scripts/verify-stage-three.mjs
+dotnet run --project verification/DistriFlow.Operational.Checks
 ```
 
-The first command runs Domain invariants without external test packages. The second requires a
-local API and PostgreSQL and creates synthetic data; it defaults to `http://localhost:5116/api`.
-Set `STAGE3_API_URL` for another local instance. See [validation](docs/validation/local-validation.md).
+The first command runs Domain invariants without external test packages. Both integration suites require a running local API and the same disposable PostgreSQL database. They create synthetic data and default to `http://localhost:5116/api`.
+Set `STAGE3_API_URL` and `OPERATIONAL_API_URL` for another local instance. See [validation](docs/validation/local-validation.md).
 CI builds the API, checks Domain rules and runs integration against ephemeral PostgreSQL.
 The movement ledger is internal inventory infrastructure; a stock-history UI is outside the current MVP.
 

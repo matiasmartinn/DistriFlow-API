@@ -8,7 +8,6 @@ using DistriFlow.Domain.Orders;
 using DistriFlow.Domain.Idempotency.Enums;
 using DistriFlow.Domain.Idempotency.ValueObjects;
 using DistriFlow.Domain.Orders.ValueObjects;
-using DistriFlow.Domain.Users.ValueObjects;
 
 namespace DistriFlow.Application.Orders.Commands;
 
@@ -91,16 +90,10 @@ public sealed class OrderIdempotency
             OrderId.From(reservation.ResourceId.Value),
             cancellationToken);
 
-        if (order is null || !CanOperate(order))
+        if (order is null || !OrderAccess.CanAccess(_currentUserContext, order))
             return IdempotencyErrors.Conflict();
 
         return order.ToDto();
-    }
-
-    private bool CanOperate(Order order)
-    {
-        return _currentUserContext.Role == Role.Administrator
-            || order.SalesRepId == _currentUserContext.UserId;
     }
 
     internal sealed record ReservationContext(

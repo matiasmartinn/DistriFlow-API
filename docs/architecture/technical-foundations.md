@@ -1,8 +1,6 @@
-# Technical Foundations (EPIC-0)
+# Technical Foundations
 
-> Cross-cutting technical decisions that every module inherits. Settle these before building
-> business verticals. Business-scope decisions live in `technical-decisions.md`; these are
-> implementation foundations. Code is English; API error messages are Spanish (see `AGENTS.md`).
+> See [business decisions](../product/open-decisions.md) for scope. Write code in English and API error messages in Spanish.
 
 ---
 
@@ -12,7 +10,7 @@
 - The `DbContext` lives in **Infrastructure**. EF Core migrations live in Infrastructure too.
 - Connection string comes from configuration: `appsettings.json` for defaults, environment variables
   or user-secrets for local/real credentials. Never hardcode credentials.
-- Repository interfaces stay in **Domain**; EF Core implementations in **Infrastructure** (see `repositories.md`).
+- Repository interfaces stay in **Domain**; EF Core implementations in **Infrastructure**.
 - One database per deployment; tenants share the schema and are isolated by `DistributorId` (row-level scoping).
 
 ## 2. Identity & multi-tenancy — minimal JWT
@@ -30,7 +28,7 @@ needs to know *who* is calling and *which tenant* they belong to. The baseline m
 - Role-based authorization gates endpoints: `Administrator` and `SalesRep` operate orders within
   their tenant; `SalesRep` remains scoped to its own orders, while `Administrator` also manages
   catalog, prices, stock and users.
-- **Token issuance (login)** is a thin Infrastructure/Api concern. What stays OUT of baseline (per domain):
+- The API generates tokens through `JwtTokenGenerator`. What stays OUT of baseline (per domain):
   user invitations, password reset, email verification, refresh-token rotation.
 
 ## 3. Identifiers — strongly-typed IDs
@@ -46,27 +44,24 @@ needs to know *who* is calling and *which tenant* they belong to. The baseline m
 
 ## 4. Results & error handling
 
-- **No validation/result libraries** (FluentValidation, MediatR, etc. are forbidden — see `AGENTS.md`).
+- Use DataAnnotations for request validation where appropriate and domain types for invariants.
 - Application services return a lightweight **`Result`** / **`Result<T>`** (project-owned, no dependency).
 - A failure carries a stable error **code** + a **Spanish message** meant for the end user (RNF-02).
 - Expected failures (not found, invalid state, validation) are returned as `Result` failures, not thrown.
 - Domain invariants are guarded inside the aggregate; a true invariant breach may throw a domain
   exception as a last line of defense, but the Application layer is responsible for returning clean
   `Result` failures for the cases it can anticipate.
-- `BaseController.HandleResult` maps results to HTTP: success → 200/201; failure → 400/404/409 using
-  `ProblemDetails`, with the Spanish message in the response body (see `controllers.md`).
+- `BaseController.HandleResult` maps results to HTTP: 200 with data or 204 without data. `HandleCreated` returns 201. Errors use `ProblemDetails` (400, 401, 403, 404, 409 or 500).
 
 ## 5. Testing
 
 - Build gate: `dotnet build`.
 - Domain regression checks run with `dotnet run --project verification/DistriFlow.Domain.Checks`. This executable references only Domain and adds no test-framework packages. It exits nonzero on a failed assertion.
 - HTTP integration checks run with `node scripts/verify-stage-three.mjs` against an explicitly started local API and PostgreSQL. They create isolated synthetic tenants; never point them at production.
-- CI builds the API, runs Domain checks, applies migrations to an ephemeral PostgreSQL database, and runs integration checks. Browser validation remains separate.
+- CI builds the API, runs Domain checks, applies migrations to an ephemeral PostgreSQL database, and runs both the HTTP script and `verification/DistriFlow.Operational.Checks`. Browser validation remains separate.
 
 ## 6. Solution layout & dependency rule
 
-- Layers: `Domain` (no deps) ← `Application` (→ Domain) ← `Infrastructure` (→ Domain) and
-  `Api` (→ Application, → Infrastructure). Dependencies only point toward Domain.
+- Application and Infrastructure each reference Domain. Api composes both.
 - `Infrastructure` must **not** reference `Application` (enforced: its `.csproj` references only Domain).
-- Each module mirrors the structure in `application-services.md` / `repositories.md`. Reuse the
-  existing golden path before inventing a new one.
+- Follow the closest existing module and the [technical decisions](technical-decisions.md).

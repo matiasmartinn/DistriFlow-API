@@ -8,6 +8,10 @@ Use GitHub CLI. When the local Git alias `df-gh` is configured for this checkout
 
 Before writing, verify `git df-gh api user --jq .login` and `git df-gh repo view --json nameWithOwner,viewerPermission`. On clones without the alias, verify the equivalent commands under the intended account. Stop on an unexpected account, target or missing permission. Keep drafts local until authorized to publish.
 
+## Local drafts
+
+Keep unpublished plans, next steps and session notes in `docs/local/` (ignored by Git). Once published, update the issue directly. Keep lasting product and architecture rules in their respective guides.
+
 ## Planning and triage
 
 - Search existing issues with `gh issue list --state all --search "<topic>"`. Read relevant issues with `gh issue view <number> --comments`.

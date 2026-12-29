@@ -1,7 +1,7 @@
 # MVP — Alcance de la v1
 
 > El MVP es el **baseline mínimo** para que el producto tenga sentido: tomar pedidos con precio
-> correcto y stock real. Nada más. Fuente: `docs/domain/` (Baseline mínimo recomendado).
+> correcto y stock real. Ver las [decisiones de negocio](open-decisions.md).
 
 ## En alcance (v1)
 
@@ -19,8 +19,8 @@
 - El administrador puede corregir el nombre de clientes activos conservando su identidad y pedidos asociados.
 
 ### 3. Toma de pedidos (CORE)
-- **Order** con ciclo `Draft → Confirmed → Cancelled`.
-- `Administrator` y `SalesRep` pueden iniciar, editar, confirmar y cancelar pedidos dentro de su distribuidora.
+- Se puede cancelar un pedido en borrador o confirmado.
+- `Administrator` y `SalesRep` pueden iniciar pedidos. El administrador puede consultar y operar todos los pedidos de su distribuidora. El preventista solo puede consultar y operar los propios, incluso en el tablero y el historial por cliente.
 - Agregar/quitar líneas y cambiar cantidades **solo en Draft**.
 - Precio unitario de cada línea = **snapshot** de lista efectiva o fallback al agregarla. Confirmar conserva el precio guardado aunque el precio base cambie.
 - Total = suma de subtotales (calculado, nunca seteado a mano).
@@ -51,7 +51,7 @@
 - Descuentos, promociones y multimoneda. Las vigencias de versiones de listas ya están implementadas.
 - Pantalla de historial de movimientos de stock.
 - Múltiples depósitos, lotes y vencimientos en stock.
-- Autenticación avanzada, invitaciones de usuario, notificaciones (detalle técnico/infra).
+- Autenticación avanzada e invitaciones de usuario. Las [actualizaciones operativas en tiempo real](../architecture/realtime.md) ya están disponibles en la API.
 - Catálogos geográficos **Province** y **City** para normalizar direcciones (lectura).
 - Auditoría formal centralizada (`AuditEvent`) para acciones sensibles.
 
@@ -61,6 +61,6 @@ Un usuario operativo (`Administrator` o `SalesRep`) puede, para una distribuidor
 1. Ver el catálogo y los precios que le corresponden a un cliente.
 2. Crear un pedido en borrador, agregar líneas y confirmarlo con precios fijados.
 3. Que el stock se descuente al confirmar y no quede negativo cuando rige `RequireAvailableStock`.
-4. El administrador puede consultar el histórico de pedidos de ese cliente.
+4. Consultar el historial del cliente con el alcance de su rol.
 
 Todo respetando el aislamiento por tenant.

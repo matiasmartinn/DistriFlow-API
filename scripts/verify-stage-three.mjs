@@ -177,14 +177,52 @@ try {
     assert.equal((await stock(product.id, a.token)).available, 3);
     await cancel(responses.find((r) => r.status === 200).data, a.token);
   });
-  await check('Price list applies to customer and survives base-price changes', async () => {
+  const pricePath = `/Customers/${customer.id}/products/${product.id}/price`;
+  async function checkEffectivePrice(price, source, priceListId) {
+    const quote = await get(pricePath, repToken);
+    assert.equal(quote.price, price);
+    assert.equal(quote.source, source);
+    assert.equal(quote.priceListId, priceListId);
+    const draft = await line(await start(customer.id, repToken), product.id, 1, repToken);
+    assert.equal(draft.lines[0].appliedUnitPrice, quote.price);
+    assert.equal(draft.lines[0].priceOrigin, quote.source);
+    assert.equal(draft.lines[0].priceListId, quote.priceListId);
+    return draft;
+  }
+  await check('A missing list price uses the current base price or rejects both flows', async () => {
+    await checkEffectivePrice(150, 'LastValidPrice', null);
+    const draft = await start(customer.id, repToken);
+    const path = '/DistributorConfigurations/current';
+    const config = await get(path, a.token);
+    await request('PUT', path, { ...config, priceFallbackPolicy: 'RejectOrder' }, a.token);
+    try {
+      const quote = await request('GET', pricePath, undefined, repToken, undefined, [400]);
+      assert.equal(quote.data.code, 'customer.price_not_available');
+      const rejected = await request('POST', `/Orders/${draft.id}/lines`,
+        { productId: product.id, amount: 1, rowVersion: draft.rowVersion }, repToken, undefined, [400]);
+      assert.equal(rejected.data.code, 'order.price_not_available');
+      assert.equal((await get('/Orders/' + draft.id, repToken)).lines.length, 0);
+    } finally {
+      await request('PUT', path, config, a.token);
+    }
+  });
+  await check('A new list version changes quotes and new lines while confirmation preserves the original price', async () => {
     const list = await post('/PriceLists', { name: `${run} List` }, a.token);
     await request('PUT', `/PriceLists/${list.id}/products/${product.id}`, { price: 80 }, a.token);
     await request('PATCH', `/PriceLists/${list.id}/activate`, { validFromUtc: new Date(Date.now() - 60000).toISOString() }, a.token, randomUUID());
     await request('PUT', `/Customers/${customer.id}/price-list`, { priceListId: list.id }, a.token);
-    const priced = await line(await start(customer.id, a.token), product.id, 1, a.token);
-    assert.equal(priced.lines[0].appliedUnitPrice, 80);
-    assert.equal(priced.lines[0].priceOrigin, 'PriceList');
+    const priced = await checkEffectivePrice(80, 'PriceList', list.id);
+    const next = await post(`/PriceLists/${list.id}/versions`, undefined, a.token);
+    await request('PUT', `/PriceLists/${next.id}/products/${product.id}`, { price: 90 }, a.token);
+    await request('PATCH', `/PriceLists/${list.id}/deactivate`, undefined, a.token);
+    await request('PATCH', `/PriceLists/${next.id}/activate`, { validFromUtc: new Date().toISOString() }, a.token, randomUUID());
+    const updated = await checkEffectivePrice(90, 'PriceList', next.id);
+    assert.equal(updated.lines[0].priceListVersion, next.version);
+    const confirmed = (await confirm(priced, repToken)).data;
+    assert.equal(confirmed.lines[0].appliedUnitPrice, 80);
+    assert.equal(confirmed.lines[0].priceListId, list.id);
+    assert.equal(confirmed.lines[0].priceListVersion, list.version);
+    await cancel(confirmed, repToken);
   });
   await check('Negative stock policy is explicit and reversible', async () => {
     const configuration = await get('/DistributorConfigurations/current', a.token);
