@@ -85,6 +85,19 @@ try {
     await post(path, { amount: 10, isInitialLoad: true }, a.token, key);
     await post(path, { amount: 10, isInitialLoad: true }, a.token, key);
     assert.equal((await stock(product.id, a.token)).available, 10);
+    const entries = await get(`/Stocks/movements?productId=${product.id}`, a.token);
+    assert.equal(entries.totalCount, 1);
+    assert.equal(entries.items[0].referenceType, 'InitialLoad');
+    assert.equal(entries.items[0].quantity, 10);
+  });
+  await check('Rejected stock entries leave balance, version and movements unchanged', async () => {
+    const path = `/Stocks/by-product/${product.id}/increase`;
+    const before = await stock(product.id, a.token);
+    const result = await request('POST', path, { amount: 1, isInitialLoad: true }, a.token, randomUUID(), [400]);
+    assert.equal(result.data.code, 'stock.initial_load_not_allowed');
+    await request('POST', path, { amount: 1 }, b.token, randomUUID(), [404]);
+    assert.deepEqual(await stock(product.id, a.token), before);
+    assert.equal((await get(`/Stocks/movements?productId=${product.id}`, a.token)).totalCount, 1);
   });
   let order = await start(customer.id, repToken);
   await check('Draft replay returns same order', async () => {
@@ -149,6 +162,12 @@ try {
     await request('PUT', `/Stocks/by-product/${product.id}/adjust`, {
       amount: 10, rowVersion: (await stock(product.id, a.token)).rowVersion, reason: 'Stage 3 restore',
     }, a.token, randomUUID());
+    const adjustments = await get(`/Stocks/movements?productId=${product.id}&referenceType=ManualAdjustment`, a.token);
+    assert.equal(adjustments.totalCount, 2);
+    assert.deepEqual(adjustments.items.map(m => [m.type, m.quantity, m.reason]).sort(), [
+      ['AdjustmentDecrease', 1, 'Stage 3 count'],
+      ['AdjustmentIncrease', 1, 'Stage 3 restore'],
+    ]);
   });
   await check('Simultaneous confirmations cannot oversell', async () => {
     const one = await line(await start(customer.id, a.token), product.id, 7, a.token);
@@ -174,6 +193,10 @@ try {
     const confirmed = (await confirm(draft, a.token)).data;
     assert.equal((await stock(product.id, a.token)).available, -1);
     await cancel(confirmed, a.token);
+    assert.equal((await stock(product.id, a.token)).available, 10);
+    const history = await get(`/Stocks/movements?referenceId=${draft.id}`, a.token);
+    assert.equal(history.items.find(m => m.type === 'Exit').resultingQuantity, -1);
+    assert.equal(history.items.find(m => m.type === 'OrderCancellationReversal').previousQuantity, -1);
     await request('PUT', '/DistributorConfigurations/current', { ...await get('/DistributorConfigurations/current', a.token), stockPolicy: 'RequireAvailableStock' }, a.token);
   });
   await check('Pagination and SKU search beyond 100 real products', async () => {
@@ -186,6 +209,58 @@ try {
     const search = await get(`/Products/with-stock?searchText=${run}-101`, a.token);
     assert.equal(search.items.length, 1);
     assert.equal(search.items[0].sku, `${run}-101`);
+  });
+  await check('Two-product rollback, movement history, replay and tenant isolation', async () => {
+    const extra = await post('/Products', { name: run + ' Second', saleUnit: 'unidad', basePrice: 10 }, a.token);
+    const ids = [extra.id, product.id].sort();
+    const [first, second] = ids;
+    const increase = (id, amount) => post(`/Stocks/by-product/${id}/increase`, { amount }, a.token, randomUUID());
+    await increase(first, 2);
+    const balances = () => Promise.all(ids.map(id => stock(id, a.token)));
+    const before = await balances();
+    const amounts = [2, before[1].available + 1];
+    let draft = await start(customer.id, repToken);
+    draft = await line(draft, second, amounts[1], repToken);
+    draft = await line(draft, first, amounts[0], repToken);
+    const history = `/Stocks/movements?referenceId=${draft.id}`;
+    const key = randomUUID();
+    const rejected = await confirm(draft, repToken, key, [400]);
+    assert.equal(rejected.data.code, 'order.insufficient_stock');
+    assert.deepEqual(await balances(), before);
+    assert.equal((await get(history, a.token)).totalCount, 0);
+    assert.equal((await get('/Orders/' + draft.id, a.token)).status, 'Draft');
+
+    await increase(second, 1);
+    const stocked = await balances();
+    const confirmed = (await confirm(draft, repToken, key)).data;
+    await confirm(draft, repToken, key);
+    assert.equal((await get(history, a.token)).totalCount, 2);
+    const cancelKey = randomUUID();
+    await cancel(confirmed, repToken, cancelKey);
+    await cancel(confirmed, repToken, cancelKey);
+    assert.equal((await get(history, b.token)).totalCount, 0);
+    await request('GET', history, undefined, repToken, undefined, [403]);
+    const movements = await get(history, a.token);
+    assert.equal(movements.totalCount, 4);
+    const after = await balances();
+    for (const [index, id] of ids.entries()) {
+      const initial = stocked[index].available;
+      const quantity = amounts[index];
+      assert.equal(after[index].available, initial);
+      assert.equal(after[index].rowVersion, stocked[index].rowVersion + 2);
+      const rows = movements.items.filter(m => m.productId === id);
+      for (const [type, reference, from, to] of [
+        ['Exit', 'Order', initial, initial - quantity],
+        ['OrderCancellationReversal', 'OrderCancellation', initial - quantity, initial],
+      ]) {
+        const row = rows.find(m => m.type === type);
+        assert.equal(row.referenceType, reference);
+        assert.equal(row.createdByUserId, rep.id);
+        assert.equal(row.quantity, quantity);
+        assert.equal(row.previousQuantity, from);
+        assert.equal(row.resultingQuantity, to);
+      }
+    }
   });
   await check('Role changes and deactivation invalidate old tokens', async () => {
     await request('PATCH', `/Users/${rep.id}/role`, { role: 'Administrator' }, a.token);

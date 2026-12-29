@@ -1,7 +1,10 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using DistriFlow.Domain.Common.ValueObjects;
 using DistriFlow.Domain.Customers.ValueObjects;
+using DistriFlow.Domain.Products.ValueObjects;
+using DistriFlow.Infrastructure.Repositories;
 using DistriFlow.Domain.Distributors.ValueObjects;
 using DistriFlow.Domain.Orders;
 using DistriFlow.Domain.Orders.Enums;
@@ -190,6 +193,48 @@ settings["timeZone"] = "America/Santiago";
 await Request(HttpMethod.Put, "DistributorConfigurations/current", settings, a.Token);
 Equal(0, Number(await Get("Orders?localDateFrom=2026-09-06&localDateTo=2026-09-06", a.Token), "totalCount"));
 Pass("Local date filters handle midnight daylight-saving transitions");
+var inconsistent = await Request(HttpMethod.Post, "Orders", new { customerId }, one.Token, 201, true);
+var orderId = Id(inconsistent);
+inconsistent = await Request(HttpMethod.Post, $"Orders/{orderId}/lines",
+    new { productId = Id(product), amount = 2, rowVersion = Number(inconsistent, "rowVersion") }, one.Token);
+inconsistent = await Request(HttpMethod.Patch, $"Orders/{orderId}/confirm",
+    new { rowVersion = Number(inconsistent, "rowVersion") }, one.Token, idempotent: true);
+// Detach only this synthetic exit from its order to simulate a missing confirmation record.
+Equal(1, await db.StockMovements.Where(m => m.DistributorId == tenantId && m.ReferenceId == orderId)
+    .ExecuteUpdateAsync(update => update.SetProperty(m => m.ReferenceId, (Guid?)null)));
+var stockPath = $"Stocks/by-product/{Id(product)}";
+var beforeReversal = await Get(stockPath, a.Token);
+var rejection = await Request(HttpMethod.Patch, $"Orders/{orderId}/cancel",
+    new { rowVersion = Number(inconsistent, "rowVersion"), cancellationReason = "Missing exit" }, one.Token, 409, true);
+Equal("order.stock_reversal_unavailable", Text(rejection, "code"));
+Equal("Confirmed", Text(await Get($"Orders/{orderId}", a.Token), "status"));
+Equal(true, JsonNode.DeepEquals(beforeReversal, await Get(stockPath, a.Token)));
+Equal(0, Number(await Get($"Stocks/movements?referenceId={orderId}", a.Token), "totalCount"));
+Pass("Missing confirmation exit prevents reversal and leaves order and stock unchanged");
+
+var repository = new StockRepository(db);
+var stockProduct = ProductId.From(Id(product));
+await using (var transaction = await db.Database.BeginTransactionAsync())
+{
+    var wrongUnit = await repository.TryIncreaseAsync(tenantId, stockProduct, Quantity.Create(1, SaleUnit.Create("caja")));
+    Equal(true, wrongUnit is null);
+    await transaction.RollbackAsync();
+}
+Pass("Stock rejects an incompatible sale unit");
+
+var refused = false;
+try
+{
+    await repository.TryIncreaseAsync(tenantId, stockProduct, Quantity.Create(1, SaleUnit.Create("unidad")));
+}
+catch (InvalidOperationException)
+{
+    refused = true;
+}
+Equal(true, refused);
+Equal(true, JsonNode.DeepEquals(beforeReversal, await Get(stockPath, a.Token)));
+Pass("Stock writes require a transaction before modifying the balance");
+
 await Request(HttpMethod.Patch, $"Customers/{customerId}/deactivate", new { reason = "Test" }, a.Token);
 await Request(HttpMethod.Put, $"Customers/{customerId}/commercial-info", new { name = "Inactive", taxCondition = "FinalConsumer" }, a.Token, 400);
 await Request(HttpMethod.Patch, $"Users/{one.Id}/deactivate", new { reason = "Test" }, a.Token);

@@ -1,7 +1,4 @@
-using System.Data;
 using DistriFlow.Domain.Common.ValueObjects;
-using DistriFlow.Domain.Distributors;
-using DistriFlow.Domain.Products;
 using DistriFlow.Domain.Stocks;
 using DistriFlow.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -136,13 +133,11 @@ public sealed class StockRepository
         long? expectedRowVersion,
         CancellationToken cancellationToken)
     {
-        var connection = Context.Database.GetDbConnection();
+        var transaction = Context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException("Stock changes require an active transaction.");
 
-        if (connection.State != ConnectionState.Open)
-            await connection.OpenAsync(cancellationToken);
-
-        await using var command = connection.CreateCommand();
-        command.Transaction = Context.Database.CurrentTransaction?.GetDbTransaction();
+        await using var command = Context.Database.GetDbConnection().CreateCommand();
+        command.Transaction = transaction.GetDbTransaction();
         command.CommandText = commandText;
 
         AddParameter(command, "distributor_id", distributorId.Value);
