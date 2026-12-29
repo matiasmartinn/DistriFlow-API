@@ -43,12 +43,12 @@ string Text(JsonNode node, string key) => node[key]!.GetValue<string>();
 int Number(JsonNode node, string key) => node[key]!.GetValue<int>();
 Guid Id(JsonNode node) => Guid.Parse(Text(node, "id"));
 async Task<JsonNode> Request(HttpMethod method, string path, object? body = null, string? token = null,
-    int expected = 200, bool idempotent = false)
+    int expected = 200, bool idempotent = false, string? replayKey = null)
 {
     using var request = new HttpRequestMessage(method, path);
     if (body is not null) request.Content = JsonContent.Create(body);
     if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-    if (idempotent) request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+    if (idempotent || replayKey is not null) request.Headers.Add("Idempotency-Key", replayKey ?? Guid.NewGuid().ToString());
     using var response = await http.SendAsync(request);
     var content = await response.Content.ReadAsStringAsync();
     if ((int)response.StatusCode != expected && !(expected == 200 && (int)response.StatusCode == 204))
@@ -154,6 +154,14 @@ Equal(25, Number(await Get($"Orders?{localRange}", a.Token), "totalCount"));
 await Request(HttpMethod.Get, $"Orders/{anotherOwner.Id.Value}", token: one.Token, expected: 404);
 foreach (var path in new[] { $"Orders?{localRange}&dateFrom={dayStart:O}", "Orders?dateField=Unknown", "Orders?localDateFrom=2026-03-02&localDateTo=2026-03-01" })
     await Request(HttpMethod.Get, path, token: a.Token, expected: 400);
+Equal(1, Number(await Get($"Orders?salesRepId={two.Id}", a.Token), "totalCount"));
+var historyPath = $"Customers/{customerId}/orders?pageSize=100";
+var history = await Get($"{historyPath}&salesRepId={two.Id}", one.Token);
+Equal(26, Number(history, "totalCount"));
+foreach (var item in history["items"]!.AsArray()) Equal(one.Id.ToString(), Text(item!, "salesRepId"));
+Equal(28, Number(await Get(historyPath, a.Token), "totalCount"));
+await Request(HttpMethod.Get, historyPath, token: b.Token, expected: 404);
+Pass("Customer history and administrator filters respect owner and distributor");
 Pass("Local-day filters match cards, include midnight, exclude next day and prevent owner override");
 
 var product = await Request(HttpMethod.Post, "Products", new { name = "Test Product", saleUnit = "unidad", basePrice = 10 }, a.Token, 201);
@@ -186,6 +194,35 @@ foreach (var method in new[] { HttpMethod.Post, HttpMethod.Put, HttpMethod.Delet
 }
 await Request(HttpMethod.Patch, $"Orders/{anotherOwner.Id.Value}/cancel", new { rowVersion = 1, cancellationReason = "Forbidden" }, one.Token, 404, true);
 Pass("Other preventista cannot add/change/remove lines, confirm or cancel");
+
+var foreignOrder = $"Orders/{anotherOwner.Id.Value}";
+await Request(HttpMethod.Get, foreignOrder, token: b.Token, expected: 404);
+var addLine = new { productId = Id(product), amount = 1, rowVersion = Number(await Get(foreignOrder, a.Token), "rowVersion") };
+await Request(HttpMethod.Post, $"{foreignOrder}/lines", addLine, b.Token, 404);
+var edited = await Request(HttpMethod.Post, $"{foreignOrder}/lines", addLine, a.Token);
+
+async Task<string> ChangeRoleAndLogin(string role)
+{
+    await Request(HttpMethod.Patch, $"Users/{one.Id}/role", new { role }, a.Token);
+    var login = await Request(HttpMethod.Post, "Auth/login", new { email = $"{run}-one@example.test", password });
+    return Text(login, "accessToken");
+}
+
+var promoted = await ChangeRoleAndLogin("Administrator");
+var key = Guid.NewGuid().ToString();
+var confirmBody = new { rowVersion = Number(edited, "rowVersion") };
+await Request(HttpMethod.Patch, $"{foreignOrder}/confirm", confirmBody, promoted, replayKey: key);
+var demoted = await ChangeRoleAndLogin("SalesRep");
+var balancePath = $"Stocks/by-product/{Id(product)}";
+var afterConfirmation = await Get(balancePath, a.Token);
+var conflict = await Request(HttpMethod.Patch, $"{foreignOrder}/confirm", confirmBody, demoted, 409, replayKey: key);
+Equal("idempotency.key_conflict", Text(conflict, "code"));
+Equal(false, conflict.AsObject().ContainsKey("salesRepId"));
+Equal(false, conflict.AsObject().ContainsKey("lines"));
+Equal(false, conflict.ToJsonString().Contains(two.Id.ToString()));
+Equal(true, JsonNode.DeepEquals(afterConfirmation, await Get(balancePath, a.Token)));
+Equal(1, Number(await Get($"Stocks/movements?referenceId={anotherOwner.Id.Value}", a.Token), "totalCount"));
+Pass("Administrator access stays within tenant and a demoted user cannot replay another owner's confirmation");
 
 // Santiago advances at midnight on this date; the local calendar must handle the skipped hour.
 settings = await Get("DistributorConfigurations/current", a.Token);

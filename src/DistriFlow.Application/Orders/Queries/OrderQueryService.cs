@@ -13,7 +13,6 @@ using DistriFlow.Domain.Users;
 using DistriFlow.Domain.Customers.ValueObjects;
 using DistriFlow.Domain.Orders.Enums;
 using DistriFlow.Domain.Orders.ValueObjects;
-using DistriFlow.Domain.Users.ValueObjects;
 
 namespace DistriFlow.Application.Orders.Queries;
 
@@ -51,7 +50,7 @@ public sealed class OrderQueryService : IOrderQueryService
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, timeZone));
         var dayFromUtc = OrderCalendar.StartOfDayUtc(today, timeZone);
         var dayUntilUtc = OrderCalendar.StartOfDayUtc(today.AddDays(1), timeZone);
-        UserId? salesRepId = _currentUserContext.Role == Role.SalesRep ? _currentUserContext.UserId : null;
+        var salesRepId = OrderAccess.OwnerFilter(_currentUserContext);
         var summary = await _orderRepository.GetSummaryAsync(
             _currentUserContext.DistributorId, salesRepId, dayFromUtc, dayUntilUtc, cancellationToken);
         var recent = await GetPagedAsync(new OrderListRequest { PageSize = 10 }, cancellationToken);
@@ -73,7 +72,7 @@ public sealed class OrderQueryService : IOrderQueryService
                 OrderId.From(id),
                 cancellationToken);
 
-            if (order is null || !CanRead(order))
+            if (order is null || !OrderAccess.CanAccess(_currentUserContext, order))
                 return OrderNotFound();
 
             var customer = await _customerRepository.GetByIdAsync(
@@ -203,11 +202,7 @@ public sealed class OrderQueryService : IOrderQueryService
                 ? CustomerId.From(customerIdValue.Value)
                 : null;
 
-            UserId? salesRepId = _currentUserContext.Role == Role.SalesRep
-                ? _currentUserContext.UserId
-                : salesRepIdValue.HasValue
-                    ? UserId.From(salesRepIdValue.Value)
-                    : null;
+            var salesRepId = OrderAccess.OwnerFilter(_currentUserContext, salesRepIdValue);
 
             var (orders, totalCount) = await _orderRepository.GetPagedAsync(
                 _currentUserContext.DistributorId,
@@ -255,12 +250,6 @@ public sealed class OrderQueryService : IOrderQueryService
         {
             return Error.Validation("order.invalid_filter", exception.Message);
         }
-    }
-
-    private bool CanRead(Order order)
-    {
-        return _currentUserContext.Role == Role.Administrator
-            || order.SalesRepId == _currentUserContext.UserId;
     }
 
     private static bool TryParseStatus(string? value, out OrderStatus? status)

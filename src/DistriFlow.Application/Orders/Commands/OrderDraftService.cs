@@ -302,7 +302,7 @@ public sealed class OrderDraftService : IOrderDraftService
             OrderId.From(orderId),
             cancellationToken);
 
-        if (order is null || !CanOperateOrder(order))
+        if (order is null || !OrderAccess.CanAccess(_currentUserContext, order))
             return OrderErrors.OrderNotFound();
 
         var availabilityError = await GetOrderingAvailabilityErrorAsync(
@@ -310,12 +310,6 @@ public sealed class OrderDraftService : IOrderDraftService
             cancellationToken);
 
         return availabilityError is null ? order : availabilityError;
-    }
-
-    private bool CanOperateOrder(Order order)
-    {
-        return _currentUserContext.Role == Role.Administrator
-            || order.SalesRepId == _currentUserContext.UserId;
     }
 
     private bool CanOperateOrders()
