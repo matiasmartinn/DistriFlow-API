@@ -47,9 +47,7 @@ public sealed class OrderQueryService : IOrderQueryService
             return ConfigurationErrors.NotFound();
 
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(configuration.TimeZone);
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, timeZone));
-        var dayFromUtc = OrderCalendar.StartOfDayUtc(today, timeZone);
-        var dayUntilUtc = OrderCalendar.StartOfDayUtc(today.AddDays(1), timeZone);
+        var (today, dayFromUtc, dayUntilUtc) = OrderCalendar.Today(DateTime.UtcNow, timeZone);
         var salesRepId = OrderAccess.OwnerFilter(_currentUserContext);
         var summary = await _orderRepository.GetSummaryAsync(
             _currentUserContext.DistributorId, salesRepId, dayFromUtc, dayUntilUtc, cancellationToken);
@@ -119,10 +117,8 @@ public sealed class OrderQueryService : IOrderQueryService
                 return ConfigurationErrors.NotFound();
 
             var timeZone = TimeZoneInfo.FindSystemTimeZoneById(configuration.TimeZone);
-            if (request.LocalDateFrom.HasValue)
-                dateFrom = OrderCalendar.StartOfDayUtc(request.LocalDateFrom.Value, timeZone);
-            if (request.LocalDateTo.HasValue)
-                dateTo = OrderCalendar.StartOfDayUtc(request.LocalDateTo.Value.AddDays(1), timeZone).AddTicks(-1);
+            (dateFrom, dateTo) = OrderCalendar.InclusiveRange(
+                request.LocalDateFrom, request.LocalDateTo, timeZone);
         }
 
         return await GetPagedAsync(

@@ -146,7 +146,7 @@ Pass("Dashboard counts all pages, caps recent orders, scopes tenant and owner");
 
 var localRange = $"localDateFrom={today:yyyy-MM-dd}&localDateTo={today:yyyy-MM-dd}";
 var filtered = await Get($"Orders?{localRange}&pageSize=100", one.Token);
-Equal(24, Number(filtered, "totalCount"));
+Equal(Number(own, "createdToday"), Number(filtered, "totalCount"));
 if (!filtered["items"]!.AsArray().Any(item => Text(item!, "id") == boundary.Id.Value.ToString()))
     throw new InvalidOperationException("Start-of-day boundary was excluded.");
 Equal(24, Number(await Get($"Orders?{localRange}&salesRepId={two.Id}", one.Token), "totalCount"));
@@ -177,7 +177,7 @@ live = await Request(HttpMethod.Patch, $"Orders/{Id(live)}/confirm", new { rowVe
 summary = await Get("Orders/dashboard", one.Token);
 Equal(1, Number(summary, "confirmedToday")); Equal(24, Number(summary, "createdToday"));
 var confirmed = await Get($"Orders?{localRange}&status=Confirmed&dateField=Confirmed", one.Token);
-Equal(1, Number(confirmed, "totalCount"));
+Equal(Number(summary, "confirmedToday"), Number(confirmed, "totalCount"));
 Equal(0, Number(await Get($"Orders?{localRange}&status=Confirmed&dateField=Created", one.Token), "totalCount"));
 var detail = await Get($"Orders/{Id(live)}", a.Token);
 Equal("Corrected Customer", Text(detail, "customerName")); Equal("Corrected Rep", Text(detail, "salesRepName"));
@@ -228,8 +228,24 @@ Pass("Administrator access stays within tenant and a demoted user cannot replay 
 settings = await Get("DistributorConfigurations/current", a.Token);
 settings["timeZone"] = "America/Santiago";
 await Request(HttpMethod.Put, "DistributorConfigurations/current", settings, a.Token);
-Equal(0, Number(await Get("Orders?localDateFrom=2026-09-06&localDateTo=2026-09-06", a.Token), "totalCount"));
-Pass("Local date filters handle midnight daylight-saving transitions");
+// Santiago skips 00:00 on September 6. The local day runs from 04:00Z to 03:00Z.
+var santiagoStart = new DateTime(2026, 9, 6, 4, 0, 0, DateTimeKind.Utc);
+var santiagoEnd = santiagoStart.AddHours(23);
+var calendarRep = await Rep("calendar", a.Token);
+Fixture(calendarRep.Id, santiagoStart.AddMicroseconds(-1));
+var firstInstant = Fixture(calendarRep.Id, santiagoStart);
+var lastInstant = Fixture(calendarRep.Id, santiagoEnd.AddMicroseconds(-1));
+Fixture(calendarRep.Id, santiagoEnd);
+await db.SaveChangesAsync();
+var shortDay = await Get("Orders?localDateFrom=2026-09-06&localDateTo=2026-09-06", calendarRep.Token);
+Equal(2, Number(shortDay, "totalCount"));
+Equal(lastInstant.Id.Value, Id(shortDay["items"]![0]!));
+Equal(firstInstant.Id.Value, Id(shortDay["items"]![1]!));
+Equal(3, Number(await Get("Orders?localDateFrom=2026-09-06", calendarRep.Token), "totalCount"));
+Equal(3, Number(await Get("Orders?localDateTo=2026-09-06", calendarRep.Token), "totalCount"));
+var utcRange = await Get($"Orders?dateFrom={santiagoStart:O}&dateTo={santiagoEnd:O}", calendarRep.Token);
+Equal(3, Number(utcRange, "totalCount"));
+Pass("Santiago skips midnight, local days exclude the next day and explicit UTC bounds stay inclusive");
 var inconsistent = await Request(HttpMethod.Post, "Orders", new { customerId }, one.Token, 201, true);
 var orderId = Id(inconsistent);
 inconsistent = await Request(HttpMethod.Post, $"Orders/{orderId}/lines",
